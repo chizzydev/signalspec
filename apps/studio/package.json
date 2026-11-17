@@ -1,0 +1,25 @@
+{
+  "name": "@signalspec/studio",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "main": "dist-electron/main.js",
+  "scripts": {
+    "dev": "concurrently -k -s first \"vite --host 127.0.0.1\" \"wait-on http://127.0.0.1:5173 && npm run build:electron && cross-env SIGNALSPEC_DEV_SERVER_URL=http://127.0.0.1:5173 electron dist-electron/main.js\"",
+    "build:renderer": "vite build",
+    "build:electron": "tsc -p tsconfig.electron.json",
+    "build": "npm run build:renderer && npm run build:electron",
+    "typecheck": "tsc --noEmit -p tsconfig.renderer.json && tsc --noEmit -p tsconfig.electron.json",
+    "start:built": "electron dist-electron/main.js"
+  },
+  "dependencies": {
+    "@signalspec/schema": "0.1.0",
+    "@signalspec/smartspectra-adapter": "0.1.0",
+    "@smartspectra/node-sdk": "3.5.0",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "@signalspec/compiler": "0.1.0",
+    "@signalspec/contracts": "0.1.0",
+    "@signalspec/runtime": "0.1.0"
+  }
+}

@@ -1,0 +1,27 @@
+node_modules/
+dist/
+dist-*/
+coverage/
+*.log
+.env
+.env.*
+.DS_Store
+Thumbs.db
+*.local
+/evidence/local/
+
+# SignalSpec public-release exclusions
+/evidence/
+B*_ACCEPTANCE.md
+SIGNALSPEC_CHAMPIONSHIP_BUILD_LOCK.md
+CODEX_FINAL_AUDIT*.md
+docs/EVIDENCE_INDEX.md
+docs/DEMO_CHOREOGRAPHY.md
+docs/SUBMISSION_CHECKLIST.md
+docs/B10_FREEZE_MANIFEST.md
+.env
+.env.*
+*.log
+
+# Local archives are never publication assets.
+*.zip

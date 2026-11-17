@@ -1,0 +1,17 @@
+{
+  "name": "@signalspec/artifact",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "types": "./src/index.ts",
+  "scripts": {
+    "typecheck": "tsc --noEmit -p tsconfig.json"
+  },
+  "dependencies": {
+    "@signalspec/contracts": "0.1.0",
+    "@signalspec/schema": "0.1.0"
+  }
+}

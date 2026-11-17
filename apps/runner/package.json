@@ -1,0 +1,17 @@
+{
+  "name": "@signalspec/runner",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "main": "dist/index.js",
+  "scripts": {
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "build": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "@signalspec/runtime": "0.1.0",
+    "@signalspec/schema": "0.1.0",
+    "@smartspectra/node-sdk": "3.5.0",
+    "@signalspec/artifact": "0.1.0"
+  }
+}

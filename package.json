@@ -1,0 +1,38 @@
+{
+  "name": "signalspec",
+  "version": "0.1.0",
+  "private": true,
+  "description": "SignalSpec \u2014 Every human signal has a contract.",
+  "type": "module",
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
+  "scripts": {
+    "dev": "npm --workspace @signalspec/studio run dev",
+    "build": "npm run build --workspaces --if-present",
+    "typecheck": "npm run typecheck --workspaces --if-present",
+    "test": "vitest run",
+    "verify": "node scripts/check-toolchain.mjs && npm run typecheck && npm run test && npm run build",
+    "clean": "node scripts/clean.mjs",
+    "preinstall": "node scripts/check-toolchain.mjs"
+  },
+  "engines": {
+    "node": "24.13.0",
+    "npm": "11.6.2"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "@types/react": "^19.0.0",
+    "@types/react-dom": "^19.0.0",
+    "@vitejs/plugin-react": "6.3.0",
+    "concurrently": "^9.2.1",
+    "cross-env": "^10.1.0",
+    "electron": "45.3.3",
+    "typescript": "7.0.2",
+    "vite": "8.3.8",
+    "vitest": "5.1.0",
+    "wait-on": "^9.0.1"
+  },
+  "packageManager": "npm@11.6.2"
+}
