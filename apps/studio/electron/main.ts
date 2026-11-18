@@ -1,37 +1,16 @@
-import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 
-import { app, BrowserWindow, session } from 'electron';
-import { bindSmartSpectraIpc } from '@smartspectra/node-sdk/main';
+import { app, BrowserWindow } from 'electron';
 
-const require = createRequire(import.meta.url);
+import { bindSignalSpecNative } from './nativeSmartSpectra.js';
+
 const moduleDir = path.dirname(fileURLToPath(import.meta.url));
 
 function isTrustedAppUrl(url: string): boolean {
   return (
     url.startsWith('file://') ||
     url.startsWith('http://127.0.0.1:5173/')
-  );
-}
-
-function configurePermissions(): void {
-  session.defaultSession.setPermissionCheckHandler(
-    (webContents, permission, requestingOrigin) => {
-      const currentUrl = webContents?.getURL() ?? requestingOrigin ?? '';
-      return permission === 'media' && isTrustedAppUrl(currentUrl);
-    },
-  );
-
-  session.defaultSession.setPermissionRequestHandler(
-    (webContents, permission, callback, details) => {
-      const url =
-        details?.requestingUrl ||
-        webContents?.getURL() ||
-        '';
-
-      callback(permission === 'media' && isTrustedAppUrl(url));
-    },
   );
 }
 
@@ -45,18 +24,19 @@ async function createWindow(): Promise<void> {
     show: false,
     title: 'SignalSpec',
     webPreferences: {
-      preload: require.resolve('@smartspectra/node-sdk/preload'),
+      preload: path.join(moduleDir, 'preload.cjs'),
       contextIsolation: true,
       sandbox: true,
       nodeIntegration: false,
-      // SmartSpectra's renderer path pumps camera frames from this renderer.
-      // Electron throttles background/minimized pages by default; that can
-      // turn a transient low-FPS condition into kSustainedLowFrameRate (14).
       backgroundThrottling: false,
     },
   });
 
-  bindSmartSpectraIpc(win);
+  bindSignalSpecNative(win);
+
+  win.webContents.setWindowOpenHandler(({ url }) => {
+    return isTrustedAppUrl(url) ? { action: 'allow' } : { action: 'deny' };
+  });
 
   win.once('ready-to-show', () => win.show());
 
@@ -73,7 +53,6 @@ async function createWindow(): Promise<void> {
 app.setName('SignalSpec');
 
 app.whenReady().then(async () => {
-  configurePermissions();
   await createWindow();
 
   app.on('activate', async () => {
@@ -86,4 +65,3 @@ app.whenReady().then(async () => {
 app.on('window-all-closed', () => {
   if (process.platform !== 'darwin') app.quit();
 });
-

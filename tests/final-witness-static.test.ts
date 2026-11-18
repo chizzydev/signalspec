@@ -5,16 +5,17 @@ const app = fs.readFileSync(
   new URL('../apps/studio/src/App.tsx', import.meta.url),
   'utf8',
 );
-const adapter = fs.readFileSync(
-  new URL('../packages/smartspectra-adapter/src/index.ts', import.meta.url),
+const nativeMain = fs.readFileSync(
+  new URL('../apps/studio/electron/nativeSmartSpectra.ts', import.meta.url),
   'utf8',
 );
 
 describe('B1 final production witness wiring', () => {
-  it('shows reported and observed frame truth', () => {
+  it('shows native capture and forwarded preview truth', () => {
     expect(app).toContain('FRAME TRUTH');
-    expect(app).toContain('getVideoPlaybackQuality');
-    expect(app).toContain('getSettings()');
+    expect(app).toContain('Native videoOutput');
+    expect(app).toContain('Preview forwarded');
+    expect(nativeMain).toContain('observedFps');
   });
 
   it('uses runtime HRV state rather than an elapsed timer to confirm eligibility', () => {
@@ -22,14 +23,15 @@ describe('B1 final production witness wiring', () => {
     expect(app).toContain('advanceHrvWitness(current');
   });
 
-  it('checks host-owned track release after Stop', () => {
-    expect(app).toContain("track.readyState === 'ended'");
-    expect(adapter).toContain('track.stop()');
+  it('reports release only after native teardown resolves', () => {
+    expect(app).toContain('Native SmartSpectra camera teardown completed.');
+    expect(nativeMain).toContain('await sdk.stopAsync()');
+    expect(nativeMain).toContain('await sdk.destroy()');
   });
 
-  it('preserves the proven 640x480 camera request', () => {
-    expect(adapter).toContain('ideal: 640');
-    expect(adapter).toContain('ideal: 480');
-    expect(adapter).toContain('ideal: 30');
+  it('preserves the proven native 640x480@30 capture request', () => {
+    expect(nativeMain).toContain('width: 640');
+    expect(nativeMain).toContain('height: 480');
+    expect(nativeMain).toContain('fps: 30');
   });
 });

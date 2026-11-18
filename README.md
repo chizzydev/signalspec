@@ -12,6 +12,8 @@ SignalSpec makes that distinction executable.
 
 The Studio compiles a small interaction rule into a guarded artifact, feeds it with live [Presage SmartSpectra](https://presagetech.com/) signals, and allows the product action only while the required signal contract is actually eligible.
 
+[Watch the 95-second SignalSpec demo](https://youtu.be/MRY2_1zjvik)
+
 ![SignalSpec live contract — pulse armed, blink allowed, product action executed](docs/evidence/01-hero-allow.png)
 
 ## Try the idea in 30 seconds
@@ -103,6 +105,23 @@ Without those live measurements, events and validation states, the submitted int
 
 The SDK is initialized with telemetry disabled.
 
+### Native capture and Frame Truth
+
+Studio measurement uses SmartSpectra's native camera acquisition in the Electron main process, requesting **640x480 @ 30 fps** through `CameraSelection.default`. Native metrics, confidence, validation and blink events drive the runtime.
+
+Native `videoOutput` also supplies an in-memory preview. Only that UI forwarding is throttled to about 5 fps before the additional frame copy and IPC. React renders the preview on a canvas; it never supplies measurement frames or determines signal readiness.
+
+Frame Truth labels acquisition and preview separately. A manually observed session showed approximately:
+
+| Readout | Value |
+| --- | --- |
+| Requested capture | 640x480 @ 30 fps |
+| Native videoOutput | 29.8 fps |
+| Preview forwarded | 4.7 fps |
+
+These are observed session readings, not fixed guarantees. The 4.7 fps preview is not the measurement frame rate. See the demo for the current native capture and teardown presentation.
+
+
 ---
 
 ## Presence is not eligibility
@@ -135,25 +154,16 @@ For a rolling signal, eligibility depends on the actual observation and the comp
 
 That distinction is especially important for HRV.
 
-### Production HRV witness
+### Long-window HRV eligibility
 
-![SignalSpec production HRV and actual frame cadence](docs/evidence/03-hrv-frame-truth.png)
+HRV follows the same contract model on a slower signal. Confirmation explicitly requires:
 
-The final live Studio run showed:
+- a real HRV sample;
+- positive confidence;
+- runtime state `ARMED`;
+- SmartSpectra validation `kOk`.
 
-```text
-LIVE_HRV_CONFIRMED
-Runtime state       ARMED
-Confidence          10.0
-Validation          kOk
-Requested capture   640×480 @ 30 fps
-Camera reported     640×480 @ 30.0 fps
-Observed preview    ~30 fps
-```
-
-The proof latch cannot pass because a timer expired. It requires a real HRV sample, positive confidence, runtime state `ARMED`, and `kOk` validation.
-
-In that production run, the first surfaced HRV object was already eligible. SignalSpec therefore did **not** fabricate a `PRESENT_UNREADY` transition that was never observed.
+Elapsed time alone cannot confirm HRV. The first sample may already be eligible; SignalSpec does not manufacture a `PRESENT_UNREADY` transition. A confirmed historical witness remains distinct from the signal's current state after a later suspension.
 
 ---
 
@@ -284,21 +294,9 @@ The runner:
 6. evaluates deliberate real blink events;
 7. writes decision receipts bound to the artifact digest.
 
-The live independent witness finished with:
+Receipts bind each deliberate decision to the independently verified artifact SHA. An early trial passes only for a valid-capture warm-up block with no action; the armed trial must produce an allowed action. SDK errors cannot count as a successful witness.
 
-```text
-EARLY_BLOCK=true
-ARMED_ALLOW=true
-ACTION_EXECUTED=true
-RECEIPTS_BOUND_TO_SHA=true
-INDEPENDENT_SHA_VERIFY=true
-SDK_ERRORS=0
-B7_GATE=PASS
-```
-
-The purpose is not to create a second implementation of SignalSpec.
-
-It is to prove that the compiled contract is portable beyond the authoring interface.
+This demonstrates portability beyond the authoring interface while using the same production runtime.
 
 ---
 
@@ -306,23 +304,21 @@ It is to prove that the compiled contract is portable beyond the authoring inter
 
 ```mermaid
 flowchart LR
-    CAM["Camera"] --> SS["SmartSpectra SDK"]
-
-    SS -->|"blink · pulse · breathing · HRV · validation"| AD["SmartSpectra adapter"]
+    CAM["Camera"] --> SS["SmartSpectra native SDK / Electron main"]
+    SS -->|"blink / rolling metrics / validation"| AD["Native IPC adapter"]
+    AD --> RUN["SignalSpec runtime"]
+    SS -->|"videoOutput"| PREVIEW["Preview throttle / about 5 fps"]
+    PREVIEW --> UI["React canvas / consequence / trace"]
 
     REG["Signal contract registry"] --> COMP["Compiler"]
     RULE["Source rule"] --> COMP
     COMP --> ART["SHA-bound compiled artifact"]
-
-    AD --> RUN["SignalSpec runtime"]
     ART --> RUN
+    RUN -->|"BLOCK / ALLOW + reason"| UI
 
-    RUN -->|"BLOCK / ALLOW + reason"| UI["Studio consequence + trace"]
-
-    ART --> EXP["Exported JSON"]
-    EXP --> IR["Independent runner"]
-    SS2["Independent SmartSpectra camera path"] --> IR
-    IR -->|"independent digest verification"| RCP["SHA-bound receipts"]
+    ART --> IR["Independent Node runner"]
+    SS2["Independent native SmartSpectra camera"] --> IR
+    IR -->|"independent SHA + semantic checks"| RCP["SHA-bound receipts"]
 ```
 
 ### Repository layout
@@ -338,7 +334,7 @@ packages/
 ├── contracts/                signal contract registry
 ├── compiler/                 rule validation + guard injection + digest
 ├── runtime/                  lifecycle and rule evaluation
-└── smartspectra-adapter/     renderer-safe live SDK boundary
+└── smartspectra-adapter/     native IPC observation and preview boundary
 
 docs/evidence/                final judge-facing screenshots
 scripts/                      reproducibility / readiness utilities
@@ -415,7 +411,8 @@ That covers:
 - Studio/runtime bridging;
 - hero action integrity;
 - independent-runner boundaries;
-- native-camera configuration;
+- native-camera configuration, terminal teardown and processing epochs;
+- custom preload packaging;
 - ignored-event isolation;
 - privacy/data-minimization invariants;
 - HRV witness semantics;
@@ -441,18 +438,16 @@ SignalSpec itself does not:
 - automatically capture screenshots;
 - write raw frames to disk.
 
-The Studio owns the live camera `MediaStream` used for preview and SmartSpectra processing.
+SmartSpectra acquires the camera natively in Electron main. Native preview frames remain in memory; the React canvas is not the measurement source.
 
-When the user stops a session, SignalSpec explicitly stops every host-owned track.
-
-The final teardown witness reported:
+Stopping or terminal cleanup invalidates the session and awaits native `stopAsync()` followed by `destroy()`. Release PASS is reported only after that teardown succeeds:
 
 ```text
 Last stop camera release: PASS
-All host-owned camera tracks reached ended.
+Native SmartSpectra camera teardown completed.
 ```
 
-![SignalSpec camera release confirmation](docs/evidence/04-camera-release.png)
+A failed teardown is reported as an unsuccessful release and blocks unsafe native retry until the application is restarted. A successful teardown permits a fresh explicit session.
 
 ### API key
 
@@ -479,7 +474,7 @@ The independent runner's durable receipts are minimized to proof-relevant decisi
 
 Every live session requires a fresh explicit camera-consent action.
 
-Stopping a session resets consent. Terminal SDK errors also invalidate the session, release its camera, and reset consent before retry. Cancelled pending camera acquisitions are released as soon as they resolve.
+Stopping a session resets consent. Terminal SDK errors synchronously invalidate callbacks, clear rolling observations and validation, notify the controller, and start native cleanup. The controller remains in STOPPING until cleanup settles; retry cannot overlap teardown. Old callbacks cannot revive a failed session.
 
 A processing discontinuity clears rolling samples, validation, and blink edge memory. Re-arming requires observations in the new processing epoch; elapsed time and cached pre-discontinuity measurements cannot re-arm it.
 

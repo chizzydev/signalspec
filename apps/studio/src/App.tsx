@@ -2,6 +2,8 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 
 import {
   type AdapterError,
+  type CaptureTruth,
+  type PreviewFrame,
   type SmartSpectraSnapshot,
 } from '@signalspec/smartspectra-adapter';
 import { getSignalContract } from '@signalspec/contracts';
@@ -85,7 +87,7 @@ export function App() {
   const [starting, setStarting] = useState(false);
   const [running, setRunning] = useState(false);
   const [stopping, setStopping] = useState(false);
-  const [stream, setStream] = useState<MediaStream | null>(null);
+  const [previewFrame, setPreviewFrame] = useState<PreviewFrame | null>(null);
   const [cardIndex, setCardIndex] = useState(0);
   const [trace, setTrace] = useState<TraceEntry[]>([]);
   const [lastDecision, setLastDecision] =
@@ -105,14 +107,45 @@ export function App() {
   const sessionStartedAtRef = useRef<number | null>(null);
   const runtimeRef = useRef(new SignalRuntimeEngine());
   const traceIdRef = useRef(0);
-  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const previewLastAtRef = useRef<number | null>(null);
+  const previewFpsRef = useRef<number | null>(null);
 
   const pulseContract = getSignalContract('cardio.pulseRate');
   const heroCard = DEMO_CARDS[cardIndex]!;
 
+
   useEffect(() => {
-    if (videoRef.current) videoRef.current.srcObject = stream;
-  }, [stream]);
+    const canvas = canvasRef.current;
+    if (!canvas || !previewFrame) return;
+
+    const { data, width, height, stride, pixelFormat } = previewFrame;
+    if (![0, 1, 2, 3].includes(pixelFormat)) return;
+
+    canvas.width = width;
+    canvas.height = height;
+    const context = canvas.getContext('2d', { alpha: false });
+    if (!context) return;
+
+    const source = data instanceof Uint8Array ? data : new Uint8Array(data);
+    const rgba = new Uint8ClampedArray(width * height * 4);
+    const bytesPerPixel = pixelFormat === 0 || pixelFormat === 1 ? 3 : 4;
+
+    for (let y = 0; y < height; y += 1) {
+      const row = y * stride;
+      for (let x = 0; x < width; x += 1) {
+        const src = row + x * bytesPerPixel;
+        const dst = (y * width + x) * 4;
+        const bgr = pixelFormat === 1 || pixelFormat === 3;
+        rgba[dst] = source[src + (bgr ? 2 : 0)] ?? 0;
+        rgba[dst + 1] = source[src + 1] ?? 0;
+        rgba[dst + 2] = source[src + (bgr ? 0 : 2)] ?? 0;
+        rgba[dst + 3] = bytesPerPixel === 4 ? (source[src + 3] ?? 255) : 255;
+      }
+    }
+
+    context.putImageData(new ImageData(rgba, width, height), 0, 0);
+  }, [previewFrame]);
 
   useEffect(() => {
     return () => {
@@ -133,39 +166,6 @@ export function App() {
     return () => window.clearInterval(timer);
   }, [running, starting]);
 
-  useEffect(() => {
-    if (!stream) {
-      setObservedFps(null);
-      return;
-    }
-
-    const video = videoRef.current;
-    if (!video || typeof video.getVideoPlaybackQuality !== 'function') return;
-
-    let previousFrames = video.getVideoPlaybackQuality().totalVideoFrames;
-    let previousAt = performance.now();
-
-    const timer = window.setInterval(() => {
-      const currentVideo = videoRef.current;
-      if (!currentVideo) return;
-
-      const now = performance.now();
-      const currentFrames =
-        currentVideo.getVideoPlaybackQuality().totalVideoFrames;
-      const elapsed = now - previousAt;
-
-      if (elapsed > 0) {
-        setObservedFps(
-          ((currentFrames - previousFrames) * 1000) / elapsed,
-        );
-      }
-
-      previousFrames = currentFrames;
-      previousAt = now;
-    }, 2000);
-
-    return () => window.clearInterval(timer);
-  }, [stream]);
 
   const sessionLabel = useMemo(() => {
     if (stopping) return 'STOPPING';
@@ -184,14 +184,25 @@ export function App() {
         ? 'Pulse is SUSPENDED. Restore valid capture before blinking.'
         : 'Blink once now. SignalSpec should block the action while pulse warms.';
 
-  function consumeStream(nextStream: MediaStream | null) {
-    setStream(nextStream);
-    const settings = nextStream?.getVideoTracks()[0]?.getSettings();
+  function consumeFrame(nextFrame: PreviewFrame) {
+    const now = performance.now();
+    const previous = previewLastAtRef.current;
+    if (previous != null && now > previous) {
+      const instantaneous = 1000 / (now - previous);
+      const prior = previewFpsRef.current;
+      const smoothed = prior == null ? instantaneous : prior * 0.75 + instantaneous * 0.25;
+      previewFpsRef.current = smoothed;
+      setObservedFps(smoothed);
+    }
+    previewLastAtRef.current = now;
+    setPreviewFrame(nextFrame);
+  }
 
+  function consumeCaptureTruth(truth: CaptureTruth) {
     setCameraTruth({
-      width: settings?.width ?? null,
-      height: settings?.height ?? null,
-      reportedFps: settings?.frameRate ?? null,
+      width: truth.width,
+      height: truth.height,
+      reportedFps: truth.observedFps,
     });
   }
 
@@ -253,6 +264,9 @@ export function App() {
     setHrvWitness(initialHrvWitnessState);
     setSessionElapsedMs(0);
     setObservedFps(null);
+    setPreviewFrame(null);
+    previewLastAtRef.current = null;
+    previewFpsRef.current = null;
     setCameraTruth({ width: null, height: null, reportedFps: null });
     sessionStartedAtRef.current = Date.now();
     runtimeRef.current = new SignalRuntimeEngine();
@@ -264,7 +278,9 @@ export function App() {
     setApiKey('');
 
     await controllerRef.current.start(suppliedApiKey, {
-      onStream: consumeStream,
+      onFrame: consumeFrame,
+      onCaptureTruth: consumeCaptureTruth,
+      onCameraRelease: setLastCameraRelease,
       onConsentRequired: () => setConsent(false),
       onSnapshot: consumeSnapshot,
       onBlinkEdge: consumeBlink,
@@ -275,10 +291,7 @@ export function App() {
         setStopping(phase === 'STOPPING');
         if (phase === 'STOPPING') setConsent(false);
         if (phase === 'OFFLINE') {
-          const tracks = videoRef.current?.srcObject instanceof MediaStream
-            ? (videoRef.current.srcObject as MediaStream).getTracks() : [];
-          if (tracks.length) setLastCameraRelease(tracks.every(track => track.readyState === 'ended'));
-          setStream(null);
+          setPreviewFrame(null);
           setSnapshot(initialSnapshot);
           runtimeRef.current = new SignalRuntimeEngine();
           setRuntimeStates(initialRuntime);
@@ -398,8 +411,8 @@ export function App() {
                 </strong>
                 <span>
                   {lastCameraRelease
-                    ? 'All host-owned camera tracks reached ended.'
-                    : 'A camera track was still live after stop.'}
+                    ? 'Native SmartSpectra camera teardown completed.'
+                    : 'Native SmartSpectra teardown did not complete cleanly.'}
                 </span>
               </div>
             ) : null}
@@ -518,12 +531,12 @@ export function App() {
                   </div>
 
                   <div className="video-wrap judge-video">
-                    {stream ? (
-                      <video ref={videoRef} autoPlay muted playsInline />
+                    {previewFrame ? (
+                      <canvas ref={canvasRef} aria-label="Live SmartSpectra native camera preview" />
                     ) : (
                       <div className="video-placeholder">
                         <div className="spinner" />
-                        <span>Waiting for camera stream...</span>
+                        <span>Waiting for native camera frames...</span>
                       </div>
                     )}
                   </div>
@@ -634,12 +647,12 @@ export function App() {
               <dl className="witness-list">
                 <div>
                   <dt>Requested</dt>
-                  <dd>640Ã—480 @ 30 fps</dd>
+                  <dd>640x480 @ 30 fps</dd>
                 </div>
                 <div>
-                  <dt>Camera reports</dt>
+                  <dt>Native videoOutput</dt>
                   <dd>
-                    {cameraTruth.width ?? '—'}Ã—{cameraTruth.height ?? '—'} @{' '}
+                    {cameraTruth.width ?? '—'}x{cameraTruth.height ?? '—'} @{' '}
                     {cameraTruth.reportedFps == null
                       ? '—'
                       : cameraTruth.reportedFps.toFixed(1)}{' '}
@@ -647,7 +660,7 @@ export function App() {
                   </dd>
                 </div>
                 <div>
-                  <dt>Preview observed</dt>
+                  <dt>Preview forwarded</dt>
                   <dd>
                     {observedFps == null ? '—' : observedFps.toFixed(1)} fps
                   </dd>

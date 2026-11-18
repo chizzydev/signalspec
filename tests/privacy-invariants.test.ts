@@ -9,6 +9,10 @@ const adapter = fs.readFileSync(
   new URL('../packages/smartspectra-adapter/src/index.ts', import.meta.url),
   'utf8',
 );
+const nativeMain = fs.readFileSync(
+  new URL('../apps/studio/electron/nativeSmartSpectra.ts', import.meta.url),
+  'utf8',
+);
 const runner = fs.readFileSync(
   new URL('../apps/runner/src/index.ts', import.meta.url),
   'utf8',
@@ -16,7 +20,7 @@ const runner = fs.readFileSync(
 
 describe('B9 privacy and data-minimization invariants', () => {
   it('keeps SmartSpectra telemetry disabled', () => {
-    expect(adapter).toContain('enableTelemetry: false');
+    expect(nativeMain).toContain('enableTelemetry: false');
     expect(runner).toContain('enableTelemetry: false');
   });
 
@@ -42,17 +46,19 @@ describe('B9 privacy and data-minimization invariants', () => {
     expect(app).toContain("setConsent(false);");
   });
 
-  it('does not contain raw-video recording or frame-export APIs in Studio surfaces', () => {
-    const rendererSurface = `${app}\n${adapter}`;
+  it('does not contain raw-video recording or frame-export APIs', () => {
+    const surface = `${app}\n${adapter}\n${nativeMain}`;
 
-    expect(rendererSurface).not.toMatch(/\bMediaRecorder\b/);
-    expect(rendererSurface).not.toContain('.toDataURL(');
-    expect(rendererSurface).not.toContain('.toBlob(');
-    expect(rendererSurface).not.toMatch(/\bwriteFile(?:Sync)?\b/);
+    expect(surface).not.toMatch(/\bMediaRecorder\b/);
+    expect(surface).not.toContain('.toDataURL(');
+    expect(surface).not.toContain('.toBlob(');
+    expect(surface).not.toMatch(/\bwriteFile(?:Sync)?\b/);
   });
 
-  it('explicitly stops owned camera tracks on session stop', () => {
-    expect(adapter).toContain('track.stop()');
+  it('releases the native camera through SmartSpectra teardown', () => {
+    expect(nativeMain).toContain('await sdk.stopAsync()');
+    expect(nativeMain).toContain('await sdk.destroy()');
+    expect(app).toContain('Native SmartSpectra camera teardown completed.');
   });
 
   it('does not persist numeric pulse samples in B7 receipts', () => {
@@ -68,5 +74,6 @@ describe('B9 privacy and data-minimization invariants', () => {
 
   it('does not print native camera hardware IDs', () => {
     expect(runner).not.toContain("id=${camera.id");
+    expect(nativeMain).not.toContain('.id');
   });
 });
